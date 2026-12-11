@@ -35,9 +35,7 @@ wasn't plugged in.
 | `usr/local/bin/power-tuning` | `/usr/local/bin/` | CPU governor + USB autosuspend (persistent) |
 | `etc/systemd/system/power-tuning.service` | `/etc/systemd/system/` | runs power-tuning at boot |
 | `etc/systemd/journald.conf.d/volatile.conf` | `/etc/systemd/journald.conf.d/` | logs to RAM, not SD (no wear) |
-| `etc/sysctl.d/50-cardputer.conf` | `/etc/sysctl.d/` | zram VM tuning + core-dumps off |
-| `etc/systemd/zram-generator.conf.d/50-cardputer.conf` | `/etc/systemd/zram-generator.conf.d/` | zram → zstd, half-RAM |
-| `etc/udev/rules.d/60-cpu-governor.rules` | `/etc/udev/rules.d/` | schedutil CPU governor |
+| `etc/sysctl.d/50-cardputer.conf` | `/etc/sysctl.d/` | VM/zram tuning + core-dumps off |
 | `apply.sh` | run as the device user | applies everything, idempotent |
 
 ## 1. GPU memory — reclaim ~112 MB (`config.txt`)
@@ -137,32 +135,31 @@ What moved the needle, and what didn't:
   the saving.
 - **Wi-Fi power save** — already on by default (Broadcom); persisted via
   `nmcli … wifi.powersave 3` so a reconnect can't drop it.
-- **CPU governor → `schedutil`** — modern scheduler-driven governor, set via udev when
-  cpu0 appears (`60-cpu-governor.rules`), so it persists with no service. **USB
-  autosuspend** persisted separately by `power-tuning.service`.
+- **CPU governor → `schedutil`** + **USB autosuspend** — applied at boot by
+  `power-tuning.service`. (A udev rule on cpu0-add races cpufreq init and silently
+  reverts to `ondemand`, so a oneshot service is used instead. Also: do **not** put
+  `After=multi-user.target` on a unit that's `WantedBy=multi-user.target` — systemd
+  skips it.)
 - **Backlight** is the usual big lever, but it's already 0/blanked here — only a
   factor once the screen is actually on.
 
-### Swap — zram primary + SD overflow (stability net)
+### Swap — leave it to `rpi-swap` (do NOT add your own)
 
-Primary swap is **zram** (`/dev/zram0`, RAM-backed, compressed, **priority 100**) — it
-serves all normal swapping with **no SD writes**. `/var/swap` (462 MB on the card) is
-added as a **low-priority (`-2`) overflow**: the kernel only spills to it when zram is
-*exhausted*, which with ~267 MB free basically never happens. So in normal use it's a
-dormant, **near-zero-wear** safety net; under a memory spike (RaspyJack-grade) the box
-spills to SD and **survives** (slow) instead of OOM-freezing or hard-resetting.
+The stock image's **`rpi-swap`** package already manages a coordinated **zram + file**
+swap: `zram0` (~50% RAM, **priority 100**) as primary, plus the `/var/swap` file as
+overflow, wired together by generated units (`dev-zram0.swap`). It already *is* "zram
+primary + SD overflow" — there is nothing to add.
 
-Persisted via `/etc/fstab`:
+> ⚠️ **Do not add `/var/swap` (or any swap) to `/etc/fstab`, and do not drop a
+> `zram-generator` override.** `/var/swap` is rpi-swap's *own* file — a manual fstab
+> entry creates a conflicting `var-swap.swap` unit that breaks rpi-swap's dependency
+> chain and **takes zram0 down entirely** (disksize 0; swapping falls to the SD card —
+> the opposite of the goal). This repo learned that over an evening of reboots; the swap
+> config here is deliberately empty.
 
-```
-/var/swap none swap sw,pri=-2 0 0
-```
-
-zram is tuned for a low-RAM box: **`vm.swappiness=100`** (lean on compressed RAM swap),
-**`vm.page-cluster=0`** (no swap read-ahead — pointless for zram, lowers latency), and
-**zstd** compression (`zram-generator` drop-in, ~3–4× vs stock lzo-rle), sized to half RAM.
-Lowering swappiness for "SD wear" is a no-op here — the SD tier is only touched in
-emergencies; zram (RAM) handles the rest.
+The only swap tuning applied — and it's safe, in `sysctl.d/50-cardputer.conf` — is
+**`vm.swappiness=100`** (lean on compressed RAM swap) and **`vm.page-cluster=0`** (no
+read-ahead, pointless for zram). Sizing and compression are rpi-swap's job; don't fight it.
 
 ### SD-write reduction
 
@@ -180,10 +177,11 @@ The CM0 is Pi Zero 2 W silicon (RP3A0), so the usual Zero-2-W flash-wear advice 
 - **`/tmp` → tmpfs** (`size=32M`) — temp files in RAM, off the card.
 - **core dumps off** (`kernel.core_pattern=|/bin/false`) — no crash dumps written to SD.
 
-(The `commit=60` / `/tmp` tmpfs / zram-zstd / page-cluster / core-dump set was cross-checked
-against therezor's [Gh0st OS](https://github.com/therezor/CardPuterZeroOS) tuning layer —
-those were the gaps vs a from-scratch custom build; `gpu_mem` stays at 16 here since this box
-is headless, where Gh0st uses 64 for the camera.)
+(The `commit=60` / `/tmp` tmpfs / page-cluster / swappiness / core-dump set was cross-checked
+against therezor's [Gh0st OS](https://github.com/therezor/CardPuterZeroOS) tuning layer.
+`gpu_mem` stays at 16 here since this box is headless, where Gh0st uses 64 for the camera.
+zstd and a custom zram size were **not** adopted — on this image's `rpi-swap` they break zram
+entirely; see the swap note above.)
 
 ## Not done here (deliberate)
 

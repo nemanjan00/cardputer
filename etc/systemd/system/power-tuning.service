@@ -1,6 +1,7 @@
 [Unit]
-Description=CardputerZero power tuning (CPU governor + USB autosuspend)
-After=multi-user.target
+Description=CardputerZero power tuning (CPU governor schedutil + USB autosuspend)
+# NOTE: no `After=multi-user.target` — combining that with WantedBy=multi-user.target
+# is an ordering contradiction that makes systemd skip the unit at boot.
 
 [Service]
 Type=oneshot
