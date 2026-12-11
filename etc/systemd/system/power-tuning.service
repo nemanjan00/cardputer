@@ -1,0 +1,10 @@
+[Unit]
+Description=CardputerZero power tuning (CPU governor + USB autosuspend)
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/power-tuning
+
+[Install]
+WantedBy=multi-user.target

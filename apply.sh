@@ -34,12 +34,26 @@ echo "== 4. fish shell =="
 sudo apt-get install -y fish
 sudo chsh -s /usr/bin/fish "$USER_NAME"
 
-echo "== 5. Tailscale transport-only (if installed) =="
+echo "== 5. Tailscale transport-only + Wi-Fi power save =="
 command -v tailscale >/dev/null && sudo tailscale set --accept-dns=false || echo "  tailscale not installed; skipping"
+WCON=$(nmcli -t -f NAME,TYPE c show --active 2>/dev/null | awk -F: '$2=="802-11-wireless"{print $1; exit}')
+[ -n "$WCON" ] && sudo nmcli c modify "$WCON" wifi.powersave 3 && echo "  Wi-Fi power save persisted on '$WCON'"
 
 echo "== 6. Store region + timezone =="
 command -v M5CardputerZero-AppStore >/dev/null && M5CardputerZero-AppStore --set-region default || true
 sudo timedatectl set-timezone Europe/Belgrade || true
+
+echo "== 7. Power tuning (governor + USB autosuspend, persistent) =="
+sudo install -m 0755 "$HERE/usr/local/bin/power-tuning" /usr/local/bin/power-tuning
+sudo install -m 0644 "$HERE/etc/systemd/system/power-tuning.service" /etc/systemd/system/power-tuning.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now power-tuning.service
+echo "  governor now: $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor)"
+# Bluetooth: intentionally NOT disabled here. Hard-disabling saves ~90 mA but removes
+# org.bluez from D-Bus and breaks the launcher's on-screen Bluetooth menu. Power it off
+# from Settings -> Bluetooth when idle instead (keeps control + most of the saving).
+# Swap: active swap is zram (RAM) -> no SD wear, nothing to tune. /var/swap is a dormant
+# SD file nothing activates; 'sudo rm /var/swap' reclaims 462 MB (space, not wear).
 
 echo
 echo "Done. Rebooting for the gpu_mem change..."

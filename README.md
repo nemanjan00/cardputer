@@ -32,6 +32,8 @@ wasn't plugged in.
 | `etc/systemd/system/hdmi-desktop.service` | `/etc/systemd/system/` | oneshot that runs the start script |
 | `etc/udev/rules.d/99-hdmi-desktop.rules` | `/etc/udev/rules.d/` | fires the service on DRM hotplug |
 | `etc/ssh/sshd_config.d/99-no-password.conf` | `/etc/ssh/sshd_config.d/` | key-only SSH |
+| `usr/local/bin/power-tuning` | `/usr/local/bin/` | CPU governor + USB autosuspend (persistent) |
+| `etc/systemd/system/power-tuning.service` | `/etc/systemd/system/` | runs power-tuning at boot |
 | `apply.sh` | run as the device user | applies everything, idempotent |
 
 ## 1. GPU memory — reclaim ~112 MB (`config.txt`)
@@ -115,6 +117,35 @@ Keep Tailscale a dumb wire; it must own none of your host services:
   the **China mirror** (Aliyun Shenzhen) regardless of timezone; `default` is the
   GitHub registry. Cuts catalog sync from ~1m44s to ~42s.
 - `sudo timedatectl set-timezone Europe/Belgrade` — stock ships `Etc/GMT+1`.
+
+## 7. Power / battery
+
+Measured idle draw via the BQ27220 gauge: stock ~**315 mA @ 3.96 V (~1.25 W)** →
+after tuning ~**200 mA (~0.8 W)**, i.e. ~5 h → ~6.5–7 h on the 1750 mAh cell.
+What moved the needle, and what didn't:
+
+- **Bluetooth off = the real win (~90 mA)** — its radio draws even idle. But *how*
+  you turn it off matters: `systemctl disable bluetooth` + `rfkill block` saves the
+  most, yet it removes **`org.bluez` from D-Bus**, which **breaks the launcher's
+  on-screen Bluetooth menu** (that menu is a raw libdbus client of `org.bluez`). So
+  `apply.sh` does **not** hard-disable it — power the radio off from
+  **Settings → Bluetooth** when idle instead: keeps the menu working *and* most of
+  the saving.
+- **Wi-Fi power save** — already on by default (Broadcom); persisted via
+  `nmcli … wifi.powersave 3` so a reconnect can't drop it.
+- **CPU governor + USB autosuspend** — marginal (ondemand already idles at 600 MHz),
+  made persistent by `power-tuning.service` (`conservative`; switch to `powersave`
+  in the script to lock 600 MHz).
+- **Backlight** is the usual big lever, but it's already 0/blanked here — only a
+  factor once the screen is actually on.
+
+### Swap / SD wear — nothing to do
+
+Active swap is **zram** (`/dev/zram0`, RAM-backed, compressed) → **no SD writes, no
+wear**, so **lowering `swappiness` saves nothing** here (on a low-RAM box with zram
+you'd tune it *up* if anything). A dormant `/var/swap` (462 MB) sits on the card that
+**no service activates** — zero wear, just wasted space; `sudo rm /var/swap` reclaims
+it if you want the room.
 
 ## Not done here (deliberate)
 
