@@ -35,6 +35,9 @@ wasn't plugged in.
 | `usr/local/bin/power-tuning` | `/usr/local/bin/` | CPU governor + USB autosuspend (persistent) |
 | `etc/systemd/system/power-tuning.service` | `/etc/systemd/system/` | runs power-tuning at boot |
 | `etc/systemd/journald.conf.d/volatile.conf` | `/etc/systemd/journald.conf.d/` | logs to RAM, not SD (no wear) |
+| `etc/sysctl.d/50-cardputer.conf` | `/etc/sysctl.d/` | zram VM tuning + core-dumps off |
+| `etc/systemd/zram-generator.conf.d/50-cardputer.conf` | `/etc/systemd/zram-generator.conf.d/` | zram → zstd, half-RAM |
+| `etc/udev/rules.d/60-cpu-governor.rules` | `/etc/udev/rules.d/` | schedutil CPU governor |
 | `apply.sh` | run as the device user | applies everything, idempotent |
 
 ## 1. GPU memory — reclaim ~112 MB (`config.txt`)
@@ -134,9 +137,9 @@ What moved the needle, and what didn't:
   the saving.
 - **Wi-Fi power save** — already on by default (Broadcom); persisted via
   `nmcli … wifi.powersave 3` so a reconnect can't drop it.
-- **CPU governor + USB autosuspend** — marginal (ondemand already idles at 600 MHz),
-  made persistent by `power-tuning.service` (`conservative`; switch to `powersave`
-  in the script to lock 600 MHz).
+- **CPU governor → `schedutil`** — modern scheduler-driven governor, set via udev when
+  cpu0 appears (`60-cpu-governor.rules`), so it persists with no service. **USB
+  autosuspend** persisted separately by `power-tuning.service`.
 - **Backlight** is the usual big lever, but it's already 0/blanked here — only a
   factor once the screen is actually on.
 
@@ -155,8 +158,11 @@ Persisted via `/etc/fstab`:
 /var/swap none swap sw,pri=-2 0 0
 ```
 
-`swappiness` stays at the default **60** — lowering it for "SD wear" is a no-op here,
-since the SD tier is only touched in emergencies and zram (RAM) handles the rest.
+zram is tuned for a low-RAM box: **`vm.swappiness=100`** (lean on compressed RAM swap),
+**`vm.page-cluster=0`** (no swap read-ahead — pointless for zram, lowers latency), and
+**zstd** compression (`zram-generator` drop-in, ~3–4× vs stock lzo-rle), sized to half RAM.
+Lowering swappiness for "SD wear" is a no-op here — the SD tier is only touched in
+emergencies; zram (RAM) handles the rest.
 
 ### SD-write reduction
 
@@ -169,6 +175,15 @@ The CM0 is Pi Zero 2 W silicon (RP3A0), so the usual Zero-2-W flash-wear advice 
   journal lives in `/run` (tmpfs/RAM): **zero log-driven SD writes**, capped at 16 MB RAM.
   Trade-off: logs don't survive a reboot; `journalctl` still works live for the current boot.
   (`rsyslog` isn't installed, so journald was the only writer.)
+- **ext4 `commit=60`** on root — batches the fs-journal flush 5 s → 60 s (~6× fewer metadata
+  writes). Tradeoff: up to 60 s of writes lost on a hard power-cut (fine for a wear-first toy).
+- **`/tmp` → tmpfs** (`size=32M`) — temp files in RAM, off the card.
+- **core dumps off** (`kernel.core_pattern=|/bin/false`) — no crash dumps written to SD.
+
+(The `commit=60` / `/tmp` tmpfs / zram-zstd / page-cluster / core-dump set was cross-checked
+against therezor's [Gh0st OS](https://github.com/therezor/CardPuterZeroOS) tuning layer —
+those were the gaps vs a from-scratch custom build; `gpu_mem` stays at 16 here since this box
+is headless, where Gh0st uses 64 for the camera.)
 
 ## Not done here (deliberate)
 

@@ -43,17 +43,27 @@ echo "== 6. Store region + timezone =="
 command -v M5CardputerZero-AppStore >/dev/null && M5CardputerZero-AppStore --set-region default || true
 sudo timedatectl set-timezone Europe/Belgrade || true
 
-echo "== 7. Power tuning (governor + USB autosuspend, persistent) =="
+echo "== 7. Power tuning (USB autosuspend persistent; schedutil governor via udev) =="
 sudo install -m 0755 "$HERE/usr/local/bin/power-tuning" /usr/local/bin/power-tuning
 sudo install -m 0644 "$HERE/etc/systemd/system/power-tuning.service" /etc/systemd/system/power-tuning.service
+sudo install -m 0644 "$HERE/etc/udev/rules.d/60-cpu-governor.rules" /etc/udev/rules.d/60-cpu-governor.rules
 sudo systemctl daemon-reload
 sudo systemctl enable --now power-tuning.service
+for c in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo schedutil | sudo tee "$c" >/dev/null; done
 echo "  governor now: $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor)"
 # Bluetooth: intentionally NOT disabled here. Hard-disabling saves ~90 mA but removes
 # org.bluez from D-Bus and breaks the launcher's on-screen Bluetooth menu. Power it off
 # from Settings -> Bluetooth when idle instead (keeps control + most of the saving).
-# Swap: active swap is zram (RAM) -> no SD wear, nothing to tune. /var/swap is a dormant
-# SD file nothing activates; 'sudo rm /var/swap' reclaims 462 MB (space, not wear).
+
+echo "== 10. VM/zram tuning + flash-wear trims (see README; Gh0st-OS-inspired) =="
+sudo install -m 0644 "$HERE/etc/sysctl.d/50-cardputer.conf" /etc/sysctl.d/50-cardputer.conf
+sudo install -m 0644 "$HERE/etc/systemd/zram-generator.conf.d/50-cardputer.conf" /etc/systemd/zram-generator.conf.d/50-cardputer.conf
+sudo sysctl --system >/dev/null 2>&1
+sudo sed -i -E 's/(ext4[[:space:]]+)defaults,noatime/\1defaults,noatime,commit=60/' /etc/fstab   # batch fs-journal writes
+sudo mount -o remount,commit=60 / 2>/dev/null || true
+grep -qE '[[:space:]]/tmp[[:space:]]' /etc/fstab || echo 'tmpfs /tmp tmpfs defaults,noatime,nosuid,nodev,size=32M 0 0' | sudo tee -a /etc/fstab >/dev/null
+sudo systemctl disable NetworkManager-wait-online.service >/dev/null 2>&1 || true
+echo "  swappiness=$(cat /proc/sys/vm/swappiness) page-cluster=$(cat /proc/sys/vm/page-cluster)"
 
 echo "== 8. SD-write reduction: logs to RAM (journald volatile) =="
 sudo install -m 0644 "$HERE/etc/systemd/journald.conf.d/volatile.conf" /etc/systemd/journald.conf.d/volatile.conf

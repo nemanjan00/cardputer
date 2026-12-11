@@ -1,13 +1,7 @@
 #!/bin/bash
-# Persist runtime power tweaks across boot. (BT, Wi-Fi PSM and swap are handled
-# elsewhere — see README.) Marginal savings; the big win was Bluetooth + the
-# desktop being off, which persist on their own.
-# CPU: gentler ramp than ondemand (still idles at 600 MHz). Use 'powersave' to
-# lock 600 MHz for a touch more at the cost of responsiveness.
-for c in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
-  echo conservative > "$c" 2>/dev/null || true
-done
-# USB: let idle devices (incl. the internal hub) autosuspend.
+# Persist USB autosuspend across boot (let idle devices incl. the internal hub
+# power down). The CPU governor is handled separately by the udev rule
+# etc/udev/rules.d/60-cpu-governor.rules (schedutil), not here.
 for f in /sys/bus/usb/devices/*/power/control; do
   echo auto > "$f" 2>/dev/null || true
 done

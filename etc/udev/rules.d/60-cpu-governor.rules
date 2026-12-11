@@ -1,0 +1,3 @@
+# schedutil: modern scheduler-driven governor (better balance than conservative/ondemand).
+# Set when cpu0 appears, so it persists across boot with no service needed.
+SUBSYSTEM=="cpu", KERNEL=="cpu0", ACTION=="add", ATTR{cpufreq/scaling_governor}="schedutil"
