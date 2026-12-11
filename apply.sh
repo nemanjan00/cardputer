@@ -55,6 +55,21 @@ echo "  governor now: $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governo
 # Swap: active swap is zram (RAM) -> no SD wear, nothing to tune. /var/swap is a dormant
 # SD file nothing activates; 'sudo rm /var/swap' reclaims 462 MB (space, not wear).
 
+echo "== 8. SD-write reduction: logs to RAM (journald volatile) =="
+sudo install -m 0644 "$HERE/etc/systemd/journald.conf.d/volatile.conf" /etc/systemd/journald.conf.d/volatile.conf
+sudo systemctl restart systemd-journald
+sudo rm -rf /var/log/journal
+echo "  journal now: $(journalctl --header 2>/dev/null | grep -m1 -i 'File path' || echo '/run (RAM)')"
+# noatime is already the stock root mount option (verify: findmnt -no OPTIONS /).
+# zram + /var/swap overflow set up in sections above. rsyslog is not installed.
+
+echo "== 9. zram primary + /var/swap overflow (stability, see README) =="
+SW=/var/swap
+[ -f "$SW" ] || { sudo fallocate -l 462M "$SW" 2>/dev/null || sudo dd if=/dev/zero of="$SW" bs=1M count=462; }
+sudo chmod 600 "$SW"; sudo swaplabel "$SW" >/dev/null 2>&1 || sudo mkswap "$SW"
+grep -q '^/var/swap ' /etc/fstab || echo '/var/swap none swap sw,pri=-2 0 0' | sudo tee -a /etc/fstab >/dev/null
+sudo swapon -p -2 "$SW" 2>/dev/null || true
+
 echo
 echo "Done. Rebooting for the gpu_mem change..."
 sudo systemctl reboot

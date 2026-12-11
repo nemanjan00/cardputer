@@ -34,6 +34,7 @@ wasn't plugged in.
 | `etc/ssh/sshd_config.d/99-no-password.conf` | `/etc/ssh/sshd_config.d/` | key-only SSH |
 | `usr/local/bin/power-tuning` | `/usr/local/bin/` | CPU governor + USB autosuspend (persistent) |
 | `etc/systemd/system/power-tuning.service` | `/etc/systemd/system/` | runs power-tuning at boot |
+| `etc/systemd/journald.conf.d/volatile.conf` | `/etc/systemd/journald.conf.d/` | logs to RAM, not SD (no wear) |
 | `apply.sh` | run as the device user | applies everything, idempotent |
 
 ## 1. GPU memory — reclaim ~112 MB (`config.txt`)
@@ -139,13 +140,35 @@ What moved the needle, and what didn't:
 - **Backlight** is the usual big lever, but it's already 0/blanked here — only a
   factor once the screen is actually on.
 
-### Swap / SD wear — nothing to do
+### Swap — zram primary + SD overflow (stability net)
 
-Active swap is **zram** (`/dev/zram0`, RAM-backed, compressed) → **no SD writes, no
-wear**, so **lowering `swappiness` saves nothing** here (on a low-RAM box with zram
-you'd tune it *up* if anything). A dormant `/var/swap` (462 MB) sits on the card that
-**no service activates** — zero wear, just wasted space; `sudo rm /var/swap` reclaims
-it if you want the room.
+Primary swap is **zram** (`/dev/zram0`, RAM-backed, compressed, **priority 100**) — it
+serves all normal swapping with **no SD writes**. `/var/swap` (462 MB on the card) is
+added as a **low-priority (`-2`) overflow**: the kernel only spills to it when zram is
+*exhausted*, which with ~267 MB free basically never happens. So in normal use it's a
+dormant, **near-zero-wear** safety net; under a memory spike (RaspyJack-grade) the box
+spills to SD and **survives** (slow) instead of OOM-freezing or hard-resetting.
+
+Persisted via `/etc/fstab`:
+
+```
+/var/swap none swap sw,pri=-2 0 0
+```
+
+`swappiness` stays at the default **60** — lowering it for "SD wear" is a no-op here,
+since the SD tier is only touched in emergencies and zram (RAM) handles the rest.
+
+### SD-write reduction
+
+The CM0 is Pi Zero 2 W silicon (RP3A0), so the usual Zero-2-W flash-wear advice applies:
+
+- **`noatime`** — already the stock root mount option (`findmnt -no OPTIONS /` → `rw,noatime`),
+  so reads don't rewrite access timestamps. Nothing to do.
+- **journald → RAM** — M5 ships `Storage=persistent`, logging to `/var/log/journal` **on the
+  SD** continuously (was ~30 MB). `volatile.conf` overrides it to `Storage=volatile`, so the
+  journal lives in `/run` (tmpfs/RAM): **zero log-driven SD writes**, capped at 16 MB RAM.
+  Trade-off: logs don't survive a reboot; `journalctl` still works live for the current boot.
+  (`rsyslog` isn't installed, so journald was the only writer.)
 
 ## Not done here (deliberate)
 
