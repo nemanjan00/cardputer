@@ -23,7 +23,7 @@ Config via env:
   CARDPUTER_HOST       default 100.74.228.125
   CARDPUTER_USER       default nemanjan00
   CARDPUTER_SSH_OPTS   extra ssh options (space separated)
-  CARDPUTER_SUDO_PASS  sudo password for install_deb (default: pi)
+  CARDPUTER_SUDO_PASS  sudo password for install_deb (unset by default; stock M5 pw is pi)
 """
 import os, subprocess, shlex
 from mcp.server.fastmcp import FastMCP, Image
