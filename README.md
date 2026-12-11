@@ -190,3 +190,17 @@ entirely; see the swap note above.)
   leave the hold. `apt upgrade` is fine (kernel stays pinned).
 - **The desktop stack is kept, not purged** — it's a real feature (HDMI dock), just
   made on-demand. Purge it only if you'll never dock.
+
+## Driving it remotely — `mcp/`
+
+[`mcp/`](mcp/) is an MCP server that lets an AI assistant (Claude Code) **drive
+the Cardputer over SSH** — screenshots, keystrokes, app listing/installing, logs,
+and a raw exec hatch. It's self-contained (all device-side logic is sent inline
+over SSH, nothing installed on the device, so a reflash can't break it).
+
+The interesting bit: **keystrokes are injected by writing `input_event` structs
+straight to `/dev/input/event3`** (the tca8418 keyboard). The kernel's
+`evdev_write` → `input_inject_event` delivers them to every reader, including the
+launcher — so no uinput, no daemon, no sudo, and the physical keyboard keeps
+working. See [`mcp/README.md`](mcp/README.md) for the full story (idle lock/unlock,
+the fish-shell gotcha, why uinput is a dead end here).
