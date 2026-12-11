@@ -1,0 +1,3 @@
+# On any DRM hotplug (HDMI connect/disconnect), run the start-only desktop service.
+# The service decides: it starts lightdm iff HDMI is connected, and never stops it.
+SUBSYSTEM=="drm", ACTION=="change", RUN+="/usr/bin/systemctl --no-block start hdmi-desktop.service"

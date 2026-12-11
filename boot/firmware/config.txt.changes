@@ -1,0 +1,17 @@
+# Changes to /boot/firmware/config.txt
+# Reclaims ~112 MB by dropping the legacy VideoCore firmware split that the
+# vc4-kms-v3d KMS driver does not use. Keep cma-64 (do NOT go lower — see README).
+
+# BEFORE:
+#   gpu_mem=128
+#   dtoverlay=vc4-kms-v3d,cma-64
+
+# AFTER:
+gpu_mem=16
+dtoverlay=vc4-kms-v3d,cma-64
+
+# Applied via sed in apply.sh:
+#   sed -i 's/^gpu_mem=128/gpu_mem=16/' /boot/firmware/config.txt
+# Requires a reboot. Verify after:
+#   grep MemTotal /proc/meminfo   -> ~474000 kB
+#   grep CmaTotal /proc/meminfo   -> 65536 kB

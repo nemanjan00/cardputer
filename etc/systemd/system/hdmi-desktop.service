@@ -1,0 +1,10 @@
+[Unit]
+Description=Start desktop when HDMI connected (start-only)
+After=systemd-udevd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/hdmi-desktop-start
+
+[Install]
+WantedBy=multi-user.target

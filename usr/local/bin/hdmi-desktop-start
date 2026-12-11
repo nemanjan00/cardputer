@@ -1,0 +1,7 @@
+#!/bin/bash
+# Start the desktop (lightdm) when HDMI is connected.
+# One-way by design: starts the desktop on connect, never stops it on unplug.
+st=$(cat /sys/class/drm/card0-HDMI-A-1/status 2>/dev/null)
+if [ "$st" = "connected" ]; then
+  systemctl is-active --quiet lightdm || systemctl start lightdm
+fi

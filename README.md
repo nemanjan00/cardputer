@@ -1,0 +1,125 @@
+# CardputerZero optimizations
+
+What it takes to turn a stock **M5Stack CardputerZero** (Raspberry Pi CM0, Debian
+trixie, 512 MB RAM) from a box that **swaps at idle** into one that idles with
+~267 MB free — plus the SSH/shell/network hardening that makes it a machine you
+own instead of an appliance you endure.
+
+Applied on top of the stock M5 image (`2026-11-19-cardputerzero-trixie-arm64`,
+launcher 0.6.111, kernel 6.18.39). **A reflash wipes all of it** — re-run
+`apply.sh` after flashing. Nothing here is load-bearing on the author; it leans on
+stock Debian + the in-tree drivers, so it keeps working across package updates and
+anyone can carry it forward.
+
+## Result
+
+| State | `used` | `available` | notes |
+|---|---:|---:|---|
+| Stock (desktop on, `gpu_mem=128`) | ~289 MB | ~145 MB | swaps at idle |
+| + `gpu_mem=16` | — | — | `MemTotal` 361 MB → **463 MB** (+112 MB physical) |
+| + desktop hotplug-off (handheld) | **~195 MB** | **~267 MB** | launcher + Tailscale ≈ the whole footprint |
+
+The launcher you actually use is ~21 MB; Tailscale ~30 MB. Everything reclaimed was
+a legacy GPU memory split and a headless Wayland desktop for an HDMI port that
+wasn't plugged in.
+
+## Repo layout
+
+| Path | Goes to | What |
+|---|---|---|
+| `boot/firmware/config.txt.changes` | edit `/boot/firmware/config.txt` | the one-line GPU-memory fix |
+| `usr/local/bin/hdmi-desktop-start` | `/usr/local/bin/` | starts desktop when HDMI connects |
+| `etc/systemd/system/hdmi-desktop.service` | `/etc/systemd/system/` | oneshot that runs the start script |
+| `etc/udev/rules.d/99-hdmi-desktop.rules` | `/etc/udev/rules.d/` | fires the service on DRM hotplug |
+| `etc/ssh/sshd_config.d/99-no-password.conf` | `/etc/ssh/sshd_config.d/` | key-only SSH |
+| `apply.sh` | run as the device user | applies everything, idempotent |
+
+## 1. GPU memory — reclaim ~112 MB (`config.txt`)
+
+The stock image ships **two** graphics memory reservations stacked on a 512 MB box:
+
+- `gpu_mem=128` — the **legacy VideoCore firmware split**: 128 MB carved off
+  *before Linux boots*. This is **obsolete under `vc4-kms-v3d`** (the KMS driver the
+  image uses), which takes all its memory from CMA. So 128 MB was reserved for a
+  graphics path that isn't active. Pure dead loss — it's why `free` showed ~352 MB
+  on a 512 MB machine.
+- `dtoverlay=vc4-kms-v3d,cma-64` — 64 MB CMA for the KMS driver. This one is fine
+  (covers the 320×170 panel + 1080p HDMI), leave it.
+
+**Fix:** `gpu_mem=128` → `gpu_mem=16`. Kernel-managed RAM goes `384 MB → 496 MB`;
+`MemTotal` `361 MB → 463 MB`.
+
+> ⚠️ **Do not set `cma` below 64.** `cma-32` (and lower) is below this board's CMA
+> floor; with a low `gpu_mem` the firmware silently ignores it and defaults CMA to
+> **256 MB** (half your RAM, movable-only — worse than stock). `cma-64` is the
+> right value and sticks. Verify with `grep CmaTotal /proc/meminfo` → `65536 kB`.
+
+## 2. Desktop on HDMI-hotplug — reclaim ~90 MB when handheld
+
+The image autologins into the full Raspberry Pi **labwc Wayland desktop** at boot
+and runs it **always** — even with no monitor attached. It exists only for the
+"dock to an HDMI monitor" feature: the launcher draws to the SPI panel
+(`/dev/fb0`, `card1-SPI`), while labwc renders on HDMI (`card0`, vc4). So when
+you're handheld, ~90 MB of compositor + panel + file-manager + portals is running
+for a screen that isn't there.
+
+**Fix:** don't start the desktop at boot; start it only when HDMI is connected;
+**never stop it on unplug** (so a brief unplug or open work on the docked desktop
+isn't killed).
+
+Safe because the **launcher is fully independent of the desktop** — it runs as a
+lingering user service and gets `/dev/fb0` + `/dev/input/event3` via **group
+membership** (`nemanjan00` ∈ `video`,`input`; devices are `root:video`/`root:input`
+group-rw), not a login seat. Verified: stopping `lightdm` leaves the launcher
+running with its framebuffer and input fds intact.
+
+- `systemctl disable lightdm` — no desktop at boot
+- `hdmi-desktop-start` reads `/sys/class/drm/card0-HDMI-A-1/status`; if `connected`
+  and lightdm isn't up, starts it
+- udev `SUBSYSTEM=="drm", ACTION=="change"` → runs the oneshot (non-blocking)
+- the oneshot is also `WantedBy=multi-user.target` so an HDMI-at-boot is caught
+
+## 3. Key-only SSH
+
+Stock enables password auth with the default `pi` password. Add your pubkey to
+`~/.ssh/authorized_keys`, then disable passwords **via a drop-in** (not the main
+`sshd_config` — the image's `Include /etc/ssh/sshd_config.d/*.conf` means a drop-in
+wins, and editing `ssh_config` instead of `sshd_config` is a classic no-op):
+
+`etc/ssh/sshd_config.d/99-no-password.conf` →
+`PasswordAuthentication no` + `KbdInteractiveAuthentication no`. The second line
+matters — without it PAM can still allow a password. Always confirm key login in a
+fresh session *before* reloading, and verify with `sudo sshd -T | grep -i passwordauth`.
+
+## 4. fish shell
+
+`apt install fish` + `chsh -s /usr/bin/fish nemanjan00`.
+
+> Note: this only takes effect **over SSH** (sshd honors your passwd shell). The
+> **on-device launcher terminal hardcodes `bash`** (`ui_app_st_session.cpp` calls
+> `start_command("bash", …)`), and its exec allowlist omits fish — so the Cardputer's
+> own on-screen terminal stays bash regardless. Fixable only by patching the
+> (MIT, auto-updating) launcher binary.
+
+## 5. Tailscale — transport only
+
+Keep Tailscale a dumb wire; it must own none of your host services:
+
+- `tailscale set --accept-dns=false` — do **not** let MagicDNS overwrite
+  `/etc/resolv.conf` (it points it at `100.100.100.100` by default)
+- do **not** use `--ssh` — your `sshd` + keys stay the authority, not the VPN ACLs
+
+## 6. Store region + timezone (quality-of-life)
+
+- `M5CardputerZero-AppStore --set-region default` — the `auto` default resolves to
+  the **China mirror** (Aliyun Shenzhen) regardless of timezone; `default` is the
+  GitHub registry. Cuts catalog sync from ~1m44s to ~42s.
+- `sudo timedatectl set-timezone Europe/Belgrade` — stock ships `Etc/GMT+1`.
+
+## Not done here (deliberate)
+
+- **No kernel changes / no `apt-mark unhold`.** The device overlays
+  (`cardputerzero-v5`, `bq27220`, keyboard/display) are welded to kernel 6.18.39;
+  leave the hold. `apt upgrade` is fine (kernel stays pinned).
+- **The desktop stack is kept, not purged** — it's a real feature (HDMI dock), just
+  made on-demand. Purge it only if you'll never dock.
