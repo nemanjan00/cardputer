@@ -219,6 +219,29 @@ Verify after a reboot: `systemd-analyze time` (now returns a number) and
 > This cost a remote lockout and a manual recovery. `userconfig` was the real win;
 > cloud-init is a trap.
 
+### Why the launcher still waits for wifi (investigated, left alone)
+
+After the `userconfig` fix the launcher still comes up at ~20–25 s, because the UI
+is a **lingering user session** gated behind the network from two directions:
+
+```
+APPLaunch → user@1000 → systemd-user-sessions.service → network.target → NetworkManager
+```
+
+- Debian ships `systemd-user-sessions.service` with `After=network.target` (legacy
+  "no logins before network" convention).
+- cloud-init declares `Before=systemd-user-sessions.service` — it deliberately
+  holds all user sessions until its network stage completes.
+
+So the lingering launcher (`Linger=yes` notwithstanding) waits for the full network
+bring-up. Attempts to sever it with drop-ins (`After=` reset on
+`systemd-user-sessions`; dropping cloud-init-network's `Before=`) **did not work** —
+the ordering is imposed by *other* units' `Before=`, which this side can't override;
+after a reboot the critical chain still ran through `network.target`. A real fix
+needs either restructuring how the launcher starts (not a `systemd-user-sessions`
+session) or deeper cloud-init changes (the lockout trap). Given boot time varies
+±5 s from wifi-association noise, a ~7 s theoretical gain isn't worth it. Left as-is.
+
 ## Not done here (deliberate)
 
 - **No kernel changes / no `apt-mark unhold`.** The device overlays
