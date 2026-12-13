@@ -62,6 +62,24 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now power-tuning.service
 echo "  governor now: $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor)"
 
+echo "== 10. Boot speed: kill the first-boot wizard hang =="
+# userconfig.service runs `whiptail "Please enter new username"` on a device with
+# no interactive console -> it hangs FOREVER, and multi-user.target + graphical
+# .target are ordered after it, so systemd reports 'boot not finished' for MINUTES.
+# The device is already provisioned (user exists), so the wizard is pointless. This
+# is THE boot fix: 'never finishes' -> ~25s to graphical.target.
+sudo systemctl disable userconfig.service 2>/dev/null || true
+sudo systemctl mask userconfig.service
+sudo pkill -f userconf-service 2>/dev/null || true   # clear a live hang right now
+# rp1-test: a one-shot RP1 I/O self-test; disposable on a configured device (~0.6s).
+sudo systemctl disable rp1-test.service 2>/dev/null || true
+echo "  userconfig: $(systemctl is-enabled userconfig.service 2>/dev/null)"
+# !!! DO NOT disable cloud-init !!! On this image cloud-init OWNS the wifi
+# auto-connect at boot (its cloud-init-network stage). Disabling it (or touching
+# /etc/cloud/cloud-init.disabled) leaves the device with NO network on boot --
+# `nmcli con up <wifi>` won't save you (the profile mis-binds to eth0). Learned
+# the hard way: it cost a lockout + a manual on-device recovery + reboot.
+
 # !!! SWAP IS DELIBERATELY NOT TOUCHED !!!
 # The stock image uses the `rpi-swap` package, which manages a *coordinated* swap
 # chain: zram0 (primary, ~50% RAM, priority 100) PLUS the /var/swap file as overflow,

@@ -183,6 +183,42 @@ against therezor's [Gh0st OS](https://github.com/therezor/CardPuterZeroOS) tunin
 zstd and a custom zram size were **not** adopted — on this image's `rpi-swap` they break zram
 entirely; see the swap note above.)
 
+## 8. Boot speed — `userconfig` first-boot wizard hang
+
+Stock boot **never finishes.** `systemd-analyze` reports *"Bootup is not yet
+finished"* indefinitely, and `systemctl list-jobs` shows `multi-user.target` and
+`graphical.target` stuck in `waiting`, because:
+
+```
+userconfig.service   ─ activating (start) for 3min+ ─
+  └─ 1610 whiptail --inputbox "Please enter new username:" 20 60
+```
+
+`userconfig.service` (`/usr/lib/userconf-pi/userconf-service`) is the Raspberry Pi
+**first-boot setup wizard**. It prompts on the console for a username — but this
+device has **no interactive console** (GUI launcher on the SPI panel), so the
+`whiptail` dialog blocks **forever**. `multi-user.target`/`graphical.target` are
+ordered *after* it, so systemd considers boot unfinished and anything gated on
+those targets waits. The device is already provisioned (`nemanjan00`, uid 1000) —
+the wizard is pointless.
+
+**Fix:** `systemctl mask userconfig.service`. Boot goes from *never completes* to
+**~25 s to `graphical.target`** (5.2 s kernel + ~20 s userspace). Also disable
+`rp1-test.service` (a ~0.6 s one-shot RP1 I/O self-test; disposable).
+
+Verify after a reboot: `systemd-analyze time` (now returns a number) and
+`systemd-analyze critical-chain`. The remaining serial path is
+`NetworkManager (~6.7 s) → tailscaled (~2.5 s)` — both wanted, both load-bearing.
+
+> ⚠️ **Do NOT disable `cloud-init`.** It *looks* like removable Pi-image bloat
+> (~10 s on the critical path via `cloud-init-local`/`cloud-init-network`), but on
+> this image **cloud-init owns the wifi auto-connect at boot.** Disabling it (or
+> `touch /etc/cloud/cloud-init.disabled`) leaves the device with **no network** on
+> the next boot — and `nmcli con up <wifi>` won't recover it (the profile mis-binds
+> to `eth0`). The only fix is to re-enable cloud-init and reboot, on the device.
+> This cost a remote lockout and a manual recovery. `userconfig` was the real win;
+> cloud-init is a trap.
+
 ## Not done here (deliberate)
 
 - **No kernel changes / no `apt-mark unhold`.** The device overlays
